@@ -10,11 +10,15 @@ const STORAGE_KEY = 'kakomare.language.v1';
 export function resolveLanguage(languages: readonly string[]): Language {
   for (const value of languages) {
     if (isLanguage(value)) return value;
-    const lower = value.toLowerCase();
-    if (lower.startsWith('zh')) return /hant|tw|hk|mo/.test(lower) ? 'zh-Hant' : 'zh-Hans';
-    if (lower === 'pt' || lower.startsWith('pt-')) return 'pt-BR';
-    const base = lower.split('-')[0];
-    if (isLanguage(base)) return base;
+    let locale: Intl.Locale;
+    try { locale = new Intl.Locale(value); } catch { continue; }
+    if (locale.language === 'zh') {
+      if (locale.script === 'Hant') return 'zh-Hant';
+      if (locale.script === 'Hans') return 'zh-Hans';
+      return ['TW', 'HK', 'MO'].includes(locale.region ?? '') ? 'zh-Hant' : 'zh-Hans';
+    }
+    if (locale.language === 'pt') return 'pt-BR';
+    if (isLanguage(locale.language)) return locale.language;
   }
   return 'en';
 }
