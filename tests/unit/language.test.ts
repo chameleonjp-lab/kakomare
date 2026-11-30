@@ -17,6 +17,12 @@ describe('language selection without game state writes', () => {
   it.each([['pt-PT', 'pt-BR'], ['zh-TW', 'zh-Hant'], ['zh-HK', 'zh-Hant'], ['zh-CN', 'zh-Hans'], ['ko-KR', 'ko'], ['xx', 'en']])('resolves %s to %s', (input, expected) => {
     expect(resolveLanguage([input])).toBe(expected);
   });
+  it('uses the explicit Chinese script before the region and ignores private-use subtags', () => {
+    expect(resolveLanguage(['zh-Hans-TW'])).toBe('zh-Hans');
+    expect(resolveLanguage(['zh-Hant-CN'])).toBe('zh-Hant');
+    expect(resolveLanguage(['zh-CN-x-hant'])).toBe('zh-Hans');
+    expect(resolveLanguage(['zh1234', 'ko-KR'])).toBe('ko');
+  });
   it('tries every browser preference before English and rejects invalid saved settings', () => {
     expect(new LanguageService(storage({ 'kakomare.language.v1': 'invalid' }), ['xx', 'de-DE']).language).toBe('de');
   });
