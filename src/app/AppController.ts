@@ -1254,6 +1254,12 @@ export class AppController {
       next: () => this.startStage('endless'),
       home: () => this.render('home'),
       share: () => { void this.shareResult(result); },
+      imageShare: {
+        text: this.resultShareText(result),
+        hashtags: '#カコマレ #ゲーム制作',
+        url: this.shareService.getShareUrl(),
+        language: languageService.language,
+      },
       ranking: result.retired ? { ...ranking, status: 'idle', session: null, submission: null, diagnosticCode: 'unconfirmed_result' } : this.resultRankingName ? ranking : { ...ranking, status: 'idle', session: null, submission: null, diagnosticCode: 'guest_run' },
       retryRanking: () => { void this.retryRanking(result); },
     });
@@ -1308,8 +1314,12 @@ export class AppController {
     else this.showVisibleNotice(result.method === 'x' ? t('share.opened') : t('share.copied'));
   }
 
+  private resultShareText(result: BattleResult): string {
+    return t('share.result', { score: formatNumber(result.score), seconds: formatNumber(Math.floor(result.survivalTime)), kills: formatNumber(result.kills) });
+  }
+
   private async shareResult(result: BattleResult): Promise<void> {
-    const text = t('share.result', { score: formatNumber(result.score), seconds: formatNumber(Math.floor(result.survivalTime)), kills: formatNumber(result.kills) });
+    const text = this.resultShareText(result);
     const shared = await this.shareService.share(t('home.title'), text);
     if (shared.method === 'cancelled') return;
     if (!shared.success) this.showManualShare(text);

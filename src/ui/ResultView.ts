@@ -7,6 +7,7 @@ import type { BattleResult } from '../types/game';
 import type { RankingSnapshot } from '../types/ranking';
 import type { WeaponId } from '../types/content';
 import { button, card, element, heading, pageShell } from './viewUtils';
+import { createResultImageShare, type ImageShareText } from './ResultImageShare';
 
 export interface ResultActions {
   again: () => void;
@@ -14,6 +15,7 @@ export interface ResultActions {
   next?: () => void;
   home: () => void;
   share: () => void;
+  imageShare?: ImageShareText;
   ranking?: RankingSnapshot;
   retryRanking?: () => void;
 }
@@ -83,7 +85,7 @@ function topRankingList(snapshot: RankingSnapshot): HTMLElement {
   return list;
 }
 
-function resultActions(result: BattleResult, actions: ResultActions): HTMLElement {
+function resultActions(result: BattleResult, actions: ResultActions, shareResult = actions.share): HTMLElement {
   const actionsGrid = element('div', 'result-actions result-actions-top');
   const again = button(t('result.again'), 'button button-primary button-large');
   again.dataset.testid = 'result-again';
@@ -93,7 +95,7 @@ function resultActions(result: BattleResult, actions: ResultActions): HTMLElemen
   if (!result.retired) {
     const share = button(t('common.share'), 'button button-secondary button-large');
     share.dataset.testid = 'share-result';
-    share.addEventListener('click', actions.share);
+    share.addEventListener('click', shareResult);
     actionsGrid.append(share);
   }
 
@@ -170,11 +172,26 @@ export function createResultView(result: BattleResult, actions: ResultActions): 
   score.className = 'result-score';
   score.dataset.testid = 'result-score';
   scoreCard.append(score);
-  scoreCard.append(element('p', 'result-highlight', t('result.highlight', { seconds: formatNumber(Math.floor(result.survivalTime)), kills: formatNumber(result.kills) })));
+  const highlight = t('result.highlight', { seconds: formatNumber(Math.floor(result.survivalTime)), kills: formatNumber(result.kills) });
+  scoreCard.append(element('p', 'result-highlight', highlight));
   shell.append(scoreCard);
 
+  const details = resultDetails(result), equipment = resultEquipment(result);
+  const read = (root: Element, selector: string) => root.querySelector(selector)?.textContent?.trim() ?? '';
+  const image = !result.retired && actions.imageShare ? createResultImageShare({
+    game: t('home.title'), status: title, description, score: score.textContent ?? '', highlight,
+    detailTitle: read(details, 'h2'),
+    details: Array.from(details.querySelectorAll('.result-row'), row => ({label: read(row, '.result-label'), value: read(row, 'strong')})),
+    equipmentTitle: read(equipment, 'h2'),
+    equipment: Array.from(equipment.querySelectorAll('.result-weapon-entry'), row => ({
+      label: read(row, '.result-weapon-name'), value: read(row, '.result-device-value'), sub: read(row, '.result-device-role'),
+    })),
+    support: read(equipment, '.result-support-summary'), supportTitle: t('result.supports'),
+    emptyEquipment: read(equipment, '.summary-line'),
+  }, actions.imageShare, actions.share) : null;
   // Keep the three next actions in the first viewport, immediately below the score.
-  shell.append(resultActions(result, actions));
+  shell.append(resultActions(result, actions, image?.activate));
+  if (image) shell.append(image.panel);
 
   if (result.stageId === 'endless' && actions.ranking) {
     const rankingCard = card('card result-ranking-card');
@@ -190,7 +207,7 @@ export function createResultView(result: BattleResult, actions: ResultActions): 
     shell.append(rankingCard);
   }
 
-  shell.append(resultDetails(result), resultEquipment(result));
+  shell.append(details, equipment);
 
   const external = element('a', 'experiment-link', t('common.ranking'));
   external.href = 'https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=kakomare';
