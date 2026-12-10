@@ -84,10 +84,13 @@ test('プレイするを連打しても無限の1プレイだけ開始して回�
     (button as HTMLButtonElement).click();
   });
   await expect(page.getByTestId('countdown-screen')).toHaveCount(1);
-  const readPlayCount = () => page.evaluate(() => JSON.parse(localStorage.getItem('kakomare-save-v2') ?? '{}').statistics?.playCount ?? 0);
-  expect(await readPlayCount()).toBe(0);
+  const readStartState = () => page.evaluate(() => ({
+    playCount: JSON.parse(localStorage.getItem('kakomare-save-v2') ?? '{}').statistics?.playCount ?? 0,
+    rankingRuns: Object.keys(localStorage).filter((key) => key.startsWith('kakomare:ranking-run:v1:') && key.endsWith(':meta')).length,
+  }));
+  expect(await readStartState()).toEqual({ playCount: 0, rankingRuns: 0 });
   await expect(page.getByTestId('battle-screen')).toBeVisible({ timeout: 8000 });
-  expect(await readPlayCount()).toBe(1);
+  expect(await readStartState()).toEqual({ playCount: 1, rankingRuns: 1 });
 });
 
 test('名前を入れても戦闘前にページを閉じた開始は端末に数えない', async ({ page }) => {
@@ -98,6 +101,7 @@ test('名前を入れても戦闘前にページを閉じた開始は端末に�
   await expect(page.getByTestId('start-game')).toBeVisible();
   const playCount = await page.evaluate(() => JSON.parse(localStorage.getItem('kakomare-save-v2') ?? '{}').statistics?.playCount ?? 0);
   expect(playCount).toBe(0);
+  expect(await page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('kakomare:ranking-run:v1:')))).toBe(false);
 });
 
 test('3秒カウントダウン後に戦闘が始まり、ドラッグ照準と強化を使える', async ({ page }) => {
