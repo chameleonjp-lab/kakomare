@@ -84,8 +84,20 @@ test('プレイするを連打しても無限の1プレイだけ開始して回�
     (button as HTMLButtonElement).click();
   });
   await expect(page.getByTestId('countdown-screen')).toHaveCount(1);
-  const playCount = await page.evaluate(() => JSON.parse(localStorage.getItem('kakomare-save-v2') ?? '{}').statistics?.playCount);
-  expect(playCount).toBe(1);
+  const readPlayCount = () => page.evaluate(() => JSON.parse(localStorage.getItem('kakomare-save-v2') ?? '{}').statistics?.playCount ?? 0);
+  expect(await readPlayCount()).toBe(0);
+  await expect(page.getByTestId('battle-screen')).toBeVisible({ timeout: 8000 });
+  expect(await readPlayCount()).toBe(1);
+});
+
+test('名前を入れても戦闘前にページを閉じた開始は端末に数えない', async ({ page }) => {
+  await enterHome(page);
+  await page.getByTestId('start-game').click();
+  await expect(page.getByTestId('countdown-number')).toHaveText('3');
+  await page.reload();
+  await expect(page.getByTestId('start-game')).toBeVisible();
+  const playCount = await page.evaluate(() => JSON.parse(localStorage.getItem('kakomare-save-v2') ?? '{}').statistics?.playCount ?? 0);
+  expect(playCount).toBe(0);
 });
 
 test('3秒カウントダウン後に戦闘が始まり、ドラッグ照準と強化を使える', async ({ page }) => {
