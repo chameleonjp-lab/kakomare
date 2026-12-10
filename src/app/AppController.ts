@@ -248,16 +248,9 @@ export class AppController {
       return;
     }
     if (!this.runLifecycle.start()) return;
-    const next: SaveData = {
-      ...this.state.save,
-      statistics: { ...this.state.save.statistics, playCount: this.state.save.statistics.playCount + 1 },
-    };
-    this.commitSave(next);
     this.state.selectedStage = stageId;
     this.pendingResumeCheckpoint = null;
     this.activeRankingName = this.state.save.profile.name.trim();
-    this.activeRankingContext = this.createRankingContext(this.activeRankingName);
-    this.activeRankingContext.start = this.activeRankingContext.client.begin(this.activeRankingName);
     void this.audio.start();
     this.render('countdown');
   }
@@ -306,6 +299,13 @@ export class AppController {
       if (remaining <= 0) {
         this.clearCountdown();
         this.audio.cue('start');
+        const next: SaveData = {
+          ...this.state.save,
+          statistics: { ...this.state.save.statistics, playCount: this.state.save.statistics.playCount + 1 },
+        };
+        this.commitSave(next);
+        this.activeRankingContext = this.createRankingContext(this.activeRankingName);
+        this.activeRankingContext.start = this.activeRankingContext.client.begin(this.activeRankingName);
         if (this.sharedStartCapture?.enabled) {
           this.sharedStartCapture.recordStart();
         } else if (globalThis.location?.origin === "https://chameleonjp-lab.github.io") {
