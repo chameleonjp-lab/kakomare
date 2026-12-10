@@ -62,3 +62,24 @@ describe('run-bound controller submissions',()=>{
   const invalid=new RankingClient({storage:scope,gateway:f.gateway,preserveStoredRun:true});expect((await invalid.start('A')).status).toBe('permanent_failed');expect(scope.getItem(RANKING_PENDING_KEY)).toBe('future schema');expect(f.gateway.starts).toHaveLength(0);
  });
 });
+
+describe('resuming a checkpoint must not create a new start ID', () => {
+ it('does not create a start at resume or result retry when the checkpoint has no ranking proof', async () => {
+   const f = setup(), record = f.store.create('A')!, scope = f.store.scopedStorage(record.id);
+   const client = new RankingClient({storage:scope, gateway:f.gateway, preserveStoredRun:true, resumeExistingOnly:true});
+   await client.start('A');
+   await client.retryStart('A');
+   expect(f.gateway.starts).toEqual([]);
+   expect(scope.getItem(RANKING_START_PENDING_KEY)).toBeNull();
+ });
+
+ it('retries the original pending ID and keeps it on further reopens', async () => {
+   const f = setup(), record = f.store.create('A')!, scope = f.store.scopedStorage(record.id);
+   scope.setItem(RANKING_START_PENDING_KEY, JSON.stringify({startId:'original-start',displayName:'A',gameSlug:'kakomare',clientVersion:'old-client',ruleVersion:'old-rules'}));
+   const resume = () => new RankingClient({storage:scope, gateway:f.gateway, preserveStoredRun:true, resumeExistingOnly:true});
+   await resume().start('A');
+   await resume().retryStart('A');
+   expect(f.gateway.starts.map(s=>s.startId)).toEqual(['original-start']);
+   expect(resume().snapshot().session?.playId).toBe('play-A');
+ });
+});

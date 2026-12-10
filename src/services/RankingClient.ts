@@ -27,6 +27,8 @@ export interface RankingClientOptions {
   storage?: StorageLike | null;
   onChange?: (snapshot: RankingSnapshot) => void;
   preserveStoredRun?: boolean;
+  /** Replaying an existing run must never allocate another start ID. */
+  resumeExistingOnly?: boolean;
 }
 
 export class RankingError extends Error {
@@ -249,6 +251,7 @@ export class RankingClient {
   private readonly gateway: RankingGateway;
   private readonly onChange?: (snapshot: RankingSnapshot) => void;
   private readonly preserveStoredRun: boolean;
+  private readonly resumeExistingOnly: boolean;
   private session: RankingSession | null;
   private submission: RankingSubmission | null;
   private startPending: RankingStartRequest | null;
@@ -267,6 +270,7 @@ export class RankingClient {
     this.gateway = options.gateway ?? createBrowserRankingGateway();
     this.onChange = options.onChange;
     this.preserveStoredRun = options.preserveStoredRun ?? false;
+    this.resumeExistingOnly = options.resumeExistingOnly ?? false;
     const loaded = this.readStorage();
     this.session = loaded.session;
     this.submission = loaded.submission;
@@ -330,6 +334,7 @@ export class RankingClient {
       && this.startPending.gameSlug === RANKING_CONFIG.representativeSlug
       && (this.preserveStoredRun || this.startPending.clientVersion === RANKING_CONFIG.clientVersion && this.startPending.ruleVersion === RANKING_CONFIG.ruleVersion)
       ? this.startPending : null;
+    if (this.resumeExistingOnly && !pending) return this.fail('missing_saved_start', false);
     const startId = pending?.startId ?? uuid();
     const request: RankingStartRequest = pending ? { ...pending } : { startId, displayName: normalized, gameSlug: RANKING_CONFIG.representativeSlug, clientVersion: RANKING_CONFIG.clientVersion, ruleVersion: RANKING_CONFIG.ruleVersion };
     this.startPending = request;
