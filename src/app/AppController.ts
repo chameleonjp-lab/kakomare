@@ -189,7 +189,7 @@ export class AppController {
       const recover = button(t('notice.pending', { score: formatNumber(Math.round(record.result!.score)) }));
       recover.dataset.testid = 'pending-ranking-result';
       recover.addEventListener('click', () => {
-        this.resultRankingContext = this.createRankingContext(record.name, record);
+        this.resultRankingContext = this.createRankingContext(record.name, record, true);
         this.resultRankingName = record.name; this.lastResult = record.result!;
         this.render('result'); void this.retryRanking(record.result!);
       });
@@ -205,7 +205,7 @@ export class AppController {
     return view;
   }
 
-  private createRankingContext(name: string, saved?: RankingRunRecord): RankingRunContext {
+  private createRankingContext(name: string, saved?: RankingRunRecord, resumeExistingOnly = false): RankingRunContext {
     let record = saved ?? null;
     if (name && !record) {
       try { record = this.rankingRunStore.create(name); } catch { this.state.notice = t('notice.runSaveFailed'); }
@@ -213,6 +213,7 @@ export class AppController {
     const client = new RankingClient({
       storage: record ? this.rankingRunStore.scopedStorage(record.id) : null,
       preserveStoredRun: true,
+      resumeExistingOnly,
       onChange: () => { if (this.resultRankingContext?.client === client) this.refreshRankingResult(); },
     });
     return { name, record, client, start: Promise.resolve(client.snapshot()) };
@@ -271,14 +272,15 @@ export class AppController {
     if (!this.runLifecycle.start()) return;
     this.pendingResumeCheckpoint = loaded.data;
     const savedRecord = loaded.data.rankingRunId ? this.rankingRunStore.get(loaded.data.rankingRunId) : null;
-    this.activeRankingName = savedRecord?.name ?? (loaded.data.rankingRunId ? '' : loaded.data.rankingName ?? loaded.data.rankingSession?.displayName ?? '');
-    this.activeRankingContext = this.createRankingContext(this.activeRankingName, savedRecord ?? undefined);
+    const savedSession = loaded.data.rankingSession;
+    this.activeRankingName = savedRecord?.name ?? (!loaded.data.rankingRunId && savedSession ? loaded.data.rankingName ?? savedSession.displayName : '');
+    this.activeRankingContext = this.createRankingContext(this.activeRankingName, savedRecord ?? undefined, true);
     const client = this.activeRankingContext.client;
     this.activeRankingContext.start = loaded.data.rankingSession && this.activeRankingName
       ? Promise.resolve(client.restoreSession(loaded.data.rankingSession, this.activeRankingName))
       : this.activeRankingName ? client.start(this.activeRankingName) : Promise.resolve(client.beginGuest());
     this.state.selectedStage = loaded.data.stageId;
-    this.state.notice = loaded.data.rankingRunId && !savedRecord ? t('notice.missingRanking') : loaded.message;
+    this.state.notice = !this.activeRankingName && (loaded.data.rankingRunId || loaded.data.rankingName || savedSession) ? t('notice.missingRanking') : loaded.message;
     void this.audio.start();
     this.render('battle');
   }

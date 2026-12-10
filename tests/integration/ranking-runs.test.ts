@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/game/GameHost',()=>({GameHost:class {}}));
 import { AppController } from '../../src/app/AppController';
+import { COMPETITIVE_RULES } from '../../src/data/competitiveRules';
 import { RankingClient, RankingError, RANKING_START_PENDING_KEY, RANKING_PENDING_KEY, RANKING_SESSION_KEY } from '../../src/services/RankingClient';
 import { RankingRunStore, type RankingRunRecord } from '../../src/services/RankingRunStore';
 import type { BattleResult } from '../../src/types/game';
@@ -60,5 +61,53 @@ describe('run-bound controller submissions',()=>{
   const client=new RankingClient({storage:denied,gateway:f.gateway,preserveStoredRun:true});expect((await client.start('A')).status).toBe('retryable_failed');expect(f.gateway.starts).toHaveLength(0);
   const record=f.store.create('A')!,scope=f.store.scopedStorage(record.id);scope.setItem(RANKING_PENDING_KEY,'future schema');
   const invalid=new RankingClient({storage:scope,gateway:f.gateway,preserveStoredRun:true});expect((await invalid.start('A')).status).toBe('permanent_failed');expect(scope.getItem(RANKING_PENDING_KEY)).toBe('future schema');expect(f.gateway.starts).toHaveLength(0);
+ });
+});
+
+describe('resuming a checkpoint must not create a new start ID', () => {
+ it('does not create a start at resume or result retry when the checkpoint has no ranking proof', async () => {
+   const f = setup(), record = f.store.create('A')!, scope = f.store.scopedStorage(record.id);
+   const client = new RankingClient({storage:scope, gateway:f.gateway, preserveStoredRun:true, resumeExistingOnly:true});
+   await client.start('A');
+   await client.retryStart('A');
+   expect(f.gateway.starts).toEqual([]);
+   expect(scope.getItem(RANKING_START_PENDING_KEY)).toBeNull();
+ });
+
+ it('resumes a legacy name-only checkpoint locally without allocating a ranking record', async () => {
+   const f = setup();
+   const render = vi.fn();
+   const controller = Object.assign(f.controller, {
+     runSaveService: {load:()=>({data:{
+       stageId:'endless', contentVersion:'catalog-v5', ruleVersion:COMPETITIVE_RULES.version,
+       competitive:true, snapshot:{isEndless:true}, rankingName:'A',
+     }})},
+     audio:{start:vi.fn()}, render,
+   }) as unknown as {resumeSavedRun():void;activeRankingContext:Context;activeRankingName:string};
+   controller.resumeSavedRun();
+   expect(render).toHaveBeenCalledWith('battle');
+   expect(controller.activeRankingName).toBe('');
+   expect(controller.activeRankingContext.record).toBeNull();
+   expect((await controller.activeRankingContext.start).session).toBeNull();
+ });
+
+ it('does not move a different player’s saved start into the resumed name', async () => {
+   const f = setup(), record = f.store.create('A')!, scope = f.store.scopedStorage(record.id);
+   const unrelated = JSON.stringify({startId:'unrelated',displayName:'B',gameSlug:'kakomare',clientVersion:'old-client',ruleVersion:'old-rules'});
+   scope.setItem(RANKING_START_PENDING_KEY, unrelated);
+   const client = new RankingClient({storage:scope, gateway:f.gateway, preserveStoredRun:true, resumeExistingOnly:true});
+   await client.retryStart('A');
+   expect(f.gateway.starts).toEqual([]);
+   expect(scope.getItem(RANKING_START_PENDING_KEY)).toBe(unrelated);
+ });
+
+ it('retries the original pending ID and keeps it on further reopens', async () => {
+   const f = setup(), record = f.store.create('A')!, scope = f.store.scopedStorage(record.id);
+   scope.setItem(RANKING_START_PENDING_KEY, JSON.stringify({startId:'original-start',displayName:'A',gameSlug:'kakomare',clientVersion:'old-client',ruleVersion:'old-rules'}));
+   const resume = () => new RankingClient({storage:scope, gateway:f.gateway, preserveStoredRun:true, resumeExistingOnly:true});
+   await resume().start('A');
+   await resume().retryStart('A');
+   expect(f.gateway.starts.map(s=>s.startId)).toEqual(['original-start']);
+   expect(resume().snapshot().session?.playId).toBe('play-A');
  });
 });
