@@ -62,3 +62,81 @@ test('the default anonymous battle retains one legacy start through a failed fir
   expect(requested).toEqual(['','?kakomare-resume=1']);
   expect(await localPlays()).toBe(1);
 });
+
+test('the default anonymous capture ignores a stale two-tab IndexedDB handoff',async({context,baseURL})=>{
+  const local=new URL(baseURL!);
+  expect(local.hostname).toBe('127.0.0.1');
+  expect(local.protocol).toBe('http:');
+  const official='https://chameleonjp-lab.github.io';
+  const path='/kakomare/';
+  const counter=official+'/chameleonjp_lab/play-start.js';
+  const id='e17cbcf0-84e8-4b6d-899a-236628ce434c';
+  const startedAt=Date.parse('2026-12-06T14:59:59Z');
+  const key='chameleonjp-lab:pre-client-start:v1:kakomare:'+id;
+  const name='chameleonjp-lab:pre-client-start-backup:v1:kakomare';
+  let slowReady!:()=>void, releaseSlow!:()=>void;
+  const waiting=new Promise<void>(resolve=>{slowReady=resolve;});
+  const unblock=new Promise<void>(resolve=>{releaseSlow=resolve;});
+  await context.routeWebSocket('**/*',socket=>{void socket.close();});
+  await context.addInitScript(({key})=>{
+    const w=window as unknown as {race:{acks:unknown[];checks:string[]}};
+    w.race={acks:[],checks:[]};
+    const nativeGet=Storage.prototype.getItem;
+    Storage.prototype.getItem=function(k:string){
+      if(k===key)throw new DOMException('fixture denies local start storage','SecurityError');
+      return nativeGet.call(this,k);
+    };
+    const locks=navigator.locks;
+    const nativeLock=locks.request.bind(locks);
+    locks.request=((name:string,options:LockOptions,callback:LockGrantedCallback)=>{
+      return nativeLock(name,options,async lock=>{
+        try {return await callback(lock);}
+        finally{if(name===key)w.race.checks.push(name);}
+      });
+    }) as typeof locks.request;
+  },{key});
+  await context.route('**/*',async route=>{
+    const url=new URL(route.request().url());
+    if(!['GET','HEAD'].includes(route.request().method()))return route.abort('blockedbyclient');
+    if(url.href===counter){
+      if(new URL(route.request().frame().url()).searchParams.has('slow')){
+        slowReady();await unblock;
+      }
+      return route.fulfill({contentType:'text/javascript',body:
+        'export const recordPlayStart=Object.assign(()=>false,{batchOnlyProtocol:1,durable:async(s,r)=>{window.race.acks.push({slug:s,...r});return true;}});'});
+    }
+    if(url.origin===official&&url.pathname==='/kakomare-race-fixture.html')return route.fulfill({contentType:'text/html',body:'<!doctype html><title>storage fixture</title>'});
+    if(url.origin===official&&url.pathname.startsWith(path)){
+      const asset=new URL(url.pathname+url.search,local.origin);
+      const response=await route.fetch({url:asset.href,maxRedirects:0});
+      if(response.status()>=300&&response.status()<400)throw Error('Unexpected fixture redirect');
+      return route.fulfill({response});
+    }
+    if(url.origin===official&&url.pathname==='/favicon.ico')return route.fulfill({status:204});
+    return route.abort('blockedbyclient');
+  });
+  const seed=await context.newPage();
+  await seed.goto(official+'/kakomare-race-fixture.html');
+  await seed.evaluate(async ({name,key,id,startedAt})=>{
+    const req=indexedDB.open(name,1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('receipts');
+    const db=await new Promise<IDBDatabase>((resolve,reject)=>{req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    try {
+      await new Promise<void>((resolve,reject)=>{
+        const tx=db.transaction('receipts','readwrite');
+        tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);
+        tx.objectStore('receipts').add(JSON.stringify({id,slug:'kakomare',startedAt}),key);
+      });
+    } finally{db.close();}
+  },{name,key,id,startedAt});
+  const slow=await context.newPage(),fast=await context.newPage();
+  const state=(page:typeof slow)=>page.evaluate(()=>(window as unknown as {race:{acks:unknown[];checks:string[]}}).race);
+  const navigation=slow.goto(official+path+'?test=1&slow=1',{waitUntil:'commit'});
+  try{
+    await navigation;
+    await waiting;
+    await fast.goto(official+path+'?test=1');
+    await expect.poll(()=>state(fast)).toEqual({acks:[{slug:'kakomare',id,startedAt,legacyOwned:true}],checks:[key]});
+  }finally{releaseSlow();}
+  await expect.poll(()=>state(slow)).toEqual({acks:[],checks:[key]});
+});
