@@ -310,8 +310,8 @@ export class AppController {
         this.activeRankingContext.start = this.activeRankingContext.client.begin(this.activeRankingName);
         if (!this.activeRankingName.trim() && this.sharedStartCapture?.enabled) {
           this.sharedStartCapture.recordStart();
-        } else if (globalThis.location?.origin === "https://chameleonjp-lab.github.io") {
-          const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+        } else if ((globalThis.location?.origin === "https://chameleonjp-lab.github.io" || globalThis.location?.origin === "https://chameleonjp.com")) {
+          const playCounterUrl = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/play-start.js" : "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
           void import(/* @vite-ignore */ playCounterUrl)
             .then(module => module.recordPlayStart("kakomare"))
             .catch(() => {});
