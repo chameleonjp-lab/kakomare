@@ -28,6 +28,14 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
       void resume();
     }, retryDelays[retryIndex++]);
   }
+  let cancelReadRetry, readRetryIndex = 0;
+  function deferAfterReadFailure() {
+    if (disposed || cancelReadRetry || typeof scheduleRetry !== 'function' || readRetryIndex >= retryDelays.length) return;
+    cancelReadRetry = scheduleRetry(() => {
+      cancelReadRetry = undefined;
+      void resume();
+    }, retryDelays[readRetryIndex++]);
+  }
   // A failed first write must not discard the UUID/time in the live tab.
   const awaitingStorage = new Map();
   const backupWrites = new Map();
@@ -60,10 +68,11 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
   function resume() {
     if (!permitted || disposed) return Promise.resolve();
     persistWaiting();
-    if (cancelRetry) return Promise.resolve();
+    if (cancelRetry || cancelReadRetry) return Promise.resolve();
     if (host.navigator?.onLine === false) return Promise.resolve();
     if (busy) { dirty = true; return busy; }
     if (!backup && !pending().length) return Promise.resolve();
+    let readFailed = false;
     busy = Promise.resolve().then(async () => {
       async function durablePending() {
         await Promise.all([...backupWrites.values()]);
@@ -74,7 +83,7 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
         }
         const stores = await Promise.allSettled([prefix, staged].map(key => Promise.resolve().then(() => backup.list(key))));
         // A partial read can hide the same ID in the other route. Retry without acknowledging either copy.
-        if (stores.some(result => result.status !== 'fulfilled')) return [];
+        if (stores.some(result => result.status !== 'fulfilled')) { readFailed = true; return []; }
         const unique = new Map(local.map(x => [x.key, x]));
         const conflicts = new Set();
         for (const {key, raw} of stores.flatMap(result => result.status === 'fulfilled' ? result.value : [])) {
@@ -115,7 +124,13 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
             // The first scan precedes the module import. Another tab can
             // acknowledge a receipt during that wait, or a different route
             // can become visible. Probe the two exact keys under one ID lock.
-            const backed = backup ? (await Promise.all([key, other].map(k => backup.list(k)))).flat() : [];
+            let backed = [];
+            try {
+              backed = backup ? (await Promise.all([key, other].map(k => backup.list(k)))).flat() : [];
+            } catch {
+              readFailed = true;
+              return;
+            }
             if (backed.some(entry => entry.key === other ||
                 (entry.key === key && entry.raw !== raw))) return;
             let local, otherLocal;
@@ -150,7 +165,11 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
           } catch { /* Keep this receipt and allow independent starts to proceed. */ }
         }
       } while (dirty);
-    }).catch(() => { cached = undefined; attempt += 1; }).finally(() => { busy = undefined; });
+    }).catch(() => { cached = undefined; attempt += 1; }).finally(() => {
+      busy = undefined;
+      if (readFailed) deferAfterReadFailure();
+      else readRetryIndex = 0;
+    });
     return busy;
   }
   function recordStart() {
@@ -174,6 +193,8 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
     disposed = true;
     cancelRetry?.();
     cancelRetry = undefined;
+    cancelReadRetry?.();
+    cancelReadRetry = undefined;
   }
   return {recordStart, resume, dispose};
 }
