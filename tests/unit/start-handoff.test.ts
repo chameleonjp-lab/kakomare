@@ -355,3 +355,41 @@ for (const phase of ['prefix scan', 'under lock'] as const) {
     tab.dispose();
   });
 }
+
+test('backoff is bounded and recovery does not select either of two conflicting routes', async () => {
+  const f = fixture(), seen: unknown[] = [];
+  const prefix = 'chameleonjp-lab:pre-client-start:v1:kakomare:';
+  const staged = 'chameleonjp-lab:pre-client-start:v2:kakomare:';
+  f.committed.set(prefix + id, JSON.stringify({ id, slug: 'kakomare', startedAt: time }));
+  f.committed.set(staged + id, JSON.stringify({ id, slug: 'kakomare', startedAt: time, mode: 'standard' }));
+  const list = f.backup.list.bind(f.backup);
+  let blocked = true, attempts = 0;
+  f.backup.list = async p => {
+    if (p === staged) {
+      attempts++;
+      if (blocked) throw Error('temporary read failure');
+    }
+    return list(p);
+  };
+  const timers: Array<{ fn: () => void; ms: number }> = [];
+  const tab = makeStartHandoff({
+    ...f, slug: 'kakomare', host, enabled: true, legacyOnly: true,
+    newId: () => id, now: () => time, load: () => success(seen),
+    scheduleRetry(fn, ms) { timers.push({ fn, ms }); return () => {}; },
+  });
+  await tab.resume();
+  for (const ms of [15_000, 30_000, 60_000]) {
+    assert.deepEqual(timers.map(t => t.ms), [ms]);
+    timers.shift()!.fn();
+    await tab.resume();
+  }
+  assert.equal(attempts, 4);
+  assert.equal(timers.length, 0);
+  assert.deepEqual(seen, []);
+  blocked = false;
+  await tab.resume();
+  assert.deepEqual(seen, []);
+  assert.equal(f.committed.size, 2);
+  assert.equal(timers.length, 0);
+  tab.dispose();
+});
