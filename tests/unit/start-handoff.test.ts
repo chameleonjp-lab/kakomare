@@ -281,3 +281,41 @@ test('legacy anonymous recovery retains a v2 receipt without asking any receiver
   assert.deepEqual(seen,[]);
   assert.equal(f.committed.get(key),raw);
 });
+
+for (const changed of [false, true]) {
+  test('a late second legacy tab does not reissue a ' + (changed ? 'replaced' : 'deleted') + ' IndexedDB receipt', async () => {
+    const f=fixture(), seen=[];
+    const key='chameleonjp-lab:pre-client-start:v1:kakomare:'+id;
+    f.committed.set(key,JSON.stringify({id,slug:'kakomare',startedAt:time}));
+    let release!:()=>void, atImport!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve});
+    const entered=new Promise<void>(resolve=>{atImport=resolve});
+    const lockCalls=[];
+    const denied={
+      get length():number{throw Error('LocalStorage unavailable');},
+      key(){return null;},getItem(){throw Error('LocalStorage unavailable');},
+      setItem(){throw Error('LocalStorage unavailable');},removeItem(){throw Error('LocalStorage unavailable');},
+    };
+    const create=(load)=>makeStartHandoff({
+      slug:'kakomare',host:{...host,navigator:{...host.navigator,locks:{
+        async request(name,options,run){lockCalls.push(name);return run({name});},
+      }}},storage:denied,backup:f.backup,now:()=>time,newId:()=>id,
+      enabled:true,legacyOnly:true,load,
+    });
+    const rec=success(seen).recordPlayStart;
+    const module={recordPlayStart:Object.assign(rec,{durable:async (slug,options)=>rec(slug,options)})};
+    const slow=create(async()=>{atImport();await gate;return module;});
+    const slowWork=slow.resume();
+    await entered;
+    try {
+      await create(()=>module).resume();
+      assert.equal(f.committed.has(key),false);
+      if(changed)f.committed.set(key,JSON.stringify({id,slug:'kakomare',startedAt:time+1000}));
+    } finally { release(); }
+    await slowWork;
+    assert.deepEqual(lockCalls,[key,key]);
+    assert.deepEqual(seen,[{slug:'kakomare',id,startedAt:time,legacyOwned:true}]);
+    assert.equal(f.committed.has(key),changed);
+    if(changed)assert.equal(JSON.parse(f.committed.get(key)).startedAt,time+1000);
+  });
+}
