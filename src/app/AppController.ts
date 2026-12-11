@@ -1,4 +1,4 @@
-import { createKakomareStartCapture } from './start-capture.mjs';
+import { createKakomareLegacyAnonymousCapture } from './start-capture.mjs';
 import { localizeUpgradeCopy } from '../ui/UpgradeCopy';
 import { translateGameText, translateData } from '../services/GameTextService';
 import { translate as t, formatNumber } from '../services/TranslationService';
@@ -70,7 +70,7 @@ export class AppController {
   private resumeCountdownTimer: number | null = null;
   private readonly runLifecycle = new RunLifecycleGuard();
   private lifecycleCleanup: (() => void) | null = null;
-  private sharedStartCapture: ReturnType<typeof createKakomareStartCapture> | null = null;
+  private sharedStartCapture: ReturnType<typeof createKakomareLegacyAnonymousCapture> | null = null;
   private started = false;
   private battleUpgradeOpen = false;
   private battleRunSequence = 0;
@@ -89,7 +89,7 @@ export class AppController {
   public start(): void {
     if (this.started) return;
     this.started = true;
-    this.sharedStartCapture = createKakomareStartCapture();
+    this.sharedStartCapture = createKakomareLegacyAnonymousCapture();
     document.documentElement.lang = languageService.language;
     this.render('boot');
     window.setTimeout(() => this.finishStartup(), 0);
@@ -308,7 +308,7 @@ export class AppController {
         this.commitSave(next);
         this.activeRankingContext = this.createRankingContext(this.activeRankingName);
         this.activeRankingContext.start = this.activeRankingContext.client.begin(this.activeRankingName);
-        if (this.sharedStartCapture?.enabled) {
+        if (!this.activeRankingName.trim() && this.sharedStartCapture?.enabled) {
           this.sharedStartCapture.recordStart();
         } else if (globalThis.location?.origin === "https://chameleonjp-lab.github.io") {
           const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";

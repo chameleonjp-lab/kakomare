@@ -219,3 +219,103 @@ for (const existing of ['v1', 'v2']) {
     assert.deepEqual(handed,[{id:uuid,startedAt:priorTime,...options}]);
   });
 }
+
+test('an import outage recovers on the open screen while retaining the original start',async()=>{
+  const f=fixture(), seen=[], scheduled=[], imports=[];
+  const client=open({...f,scheduleRetry:(run,ms)=>{
+    const task={run,ms,cancelled:false};scheduled.push(task);return()=>{task.cancelled=true};
+  }},attempt=>{
+    imports.push(attempt);
+    if(attempt===0)throw Error('fixture first import unavailable');
+    return success(seen);
+  });
+  await client.resume();
+  assert.deepEqual([imports.length,scheduled.length],[0,0]);
+  client.recordStart();
+  await client.resume();
+  assert.equal(f.committed.size,1);
+  assert.deepEqual(scheduled.map(item=>item.ms),[15000]);
+  await client.resume(); // A lifecycle signal may not bypass the outstanding wait.
+  assert.deepEqual(imports,[0]);
+  scheduled[0].run();
+  await client.resume(); // Await the already-running work; the timer started it.
+  assert.deepEqual(imports,[0,1]);
+  assert.deepEqual(seen,[{slug:'kakomare',id,startedAt:time,legacyOwned:true}]);
+  assert.equal(f.committed.size,0);
+  assert.equal(scheduled.length,1);
+});
+
+test('automatic module retries are bounded and dispose leaves the durable receipt intact',async()=>{
+  for(const stop of [false,true]){
+    const f=fixture(), scheduled=[];
+    let loads=0;
+    const client=open({...f,scheduleRetry:(run,ms)=>{
+      const slot={run,ms,cancelled:false};scheduled.push(slot);return()=>{slot.cancelled=true};
+    }},()=>{loads++;throw Error('fixture repeated import failure')});
+    client.recordStart();
+    await client.resume();
+    if(stop){
+      client.dispose();
+      assert.equal(scheduled[0].cancelled,true);
+      scheduled[0].run();
+      await client.resume();
+      assert.equal(loads,1);
+    }else{
+      for(let i=0;i<3;i++){scheduled[i].run();await client.resume();}
+      assert.deepEqual(scheduled.map(item=>item.ms),[15000,30000,60000]);
+      assert.equal(loads,4);
+    }
+    assert.equal(f.committed.size,1);
+  }
+});
+
+test('legacy anonymous recovery retains a v2 receipt without asking any receiver to handle it',async()=>{
+  const f=fixture(), seen=[];
+  let imports=0;
+  const key='chameleonjp-lab:pre-client-start:v2:kakomare:'+id;
+  const raw=JSON.stringify({id,slug:'kakomare',startedAt:time,mode:'default'});
+  f.committed.set(key,raw);
+  const client=open({...f,legacyOnly:true},()=>{imports++;return success(seen);});
+  await client.resume();
+  assert.equal(imports,0);
+  assert.deepEqual(seen,[]);
+  assert.equal(f.committed.get(key),raw);
+});
+
+for (const changed of [false, true]) {
+  test('a late second legacy tab does not reissue a ' + (changed ? 'replaced' : 'deleted') + ' IndexedDB receipt', async () => {
+    const f=fixture(), seen=[];
+    const key='chameleonjp-lab:pre-client-start:v1:kakomare:'+id;
+    f.committed.set(key,JSON.stringify({id,slug:'kakomare',startedAt:time}));
+    let release!:()=>void, atImport!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve});
+    const entered=new Promise<void>(resolve=>{atImport=resolve});
+    const lockCalls=[];
+    const denied={
+      get length():number{throw Error('LocalStorage unavailable');},
+      key(){return null;},getItem(){throw Error('LocalStorage unavailable');},
+      setItem(){throw Error('LocalStorage unavailable');},removeItem(){throw Error('LocalStorage unavailable');},
+    };
+    const create=(load)=>makeStartHandoff({
+      slug:'kakomare',host:{...host,navigator:{...host.navigator,locks:{
+        async request(name,options,run){lockCalls.push(name);return run({name});},
+      }}},storage:denied,backup:f.backup,now:()=>time,newId:()=>id,
+      enabled:true,legacyOnly:true,load,
+    });
+    const rec=success(seen).recordPlayStart;
+    const module={recordPlayStart:Object.assign(rec,{durable:async (slug,options)=>rec(slug,options)})};
+    const slow=create(async()=>{atImport();await gate;return module;});
+    const slowWork=slow.resume();
+    await entered;
+    try {
+      await create(()=>module).resume();
+      assert.equal(f.committed.has(key),false);
+      if(changed)f.committed.set(key,JSON.stringify({id,slug:'kakomare',startedAt:time+1000}));
+    } finally { release(); }
+    await slowWork;
+    assert.deepEqual(lockCalls,[key,key]);
+    assert.deepEqual(seen,[{slug:'kakomare',id,startedAt:time,legacyOwned:true}]);
+    assert.equal(f.committed.has(key),changed);
+    if(changed)assert.equal(JSON.parse(f.committed.get(key)).startedAt,time+1000);
+  });
+}

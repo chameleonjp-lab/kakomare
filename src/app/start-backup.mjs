@@ -5,18 +5,20 @@ export function createStartBackup(host, slug) {
   if (!factory) return undefined;
   const databaseName = 'chameleonjp-lab:pre-client-start-backup:v1:' + slug;
   const storeName = 'receipts';
-  const open = () => new Promise((resolve, reject) => {
+  const open = (create) => new Promise((resolve, reject) => {
     const req = factory.open(databaseName, 1);
-    let blocked = false;
+    let blocked = false, absent = false;
     req.onblocked = () => { blocked = true; reject(Error('start backup blocked')); };
-    req.onerror = () => reject(req.error);
+    req.onerror = () => absent ? resolve(null) : reject(req.error);
     req.onupgradeneeded = () => {
+      if (!create) { absent = true; req.transaction.abort(); return; }
       if (!req.result.objectStoreNames.contains(storeName)) req.result.createObjectStore(storeName);
     };
     req.onsuccess = () => { if (blocked) req.result.close(); else resolve(req.result); };
   });
-  async function transact(mode, apply) {
-    const db = await open();
+  async function transact(mode, apply, create = true) {
+    const db = await open(create);
+    if (!db) return [];
     try {
       return await new Promise((resolve, reject) => {
         const tx = db.transaction(storeName, mode);
@@ -49,7 +51,7 @@ export function createStartBackup(host, slug) {
           rows.push({key:c.key, raw:c.value});
           c.continue();
         };
-      });
+      }, false);
     },
     removeIfEqual(key, raw) {
       return transact('readwrite', store => {
