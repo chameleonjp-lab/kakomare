@@ -39,14 +39,18 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
   // A failed first write must not discard the UUID/time in the live tab.
   const awaitingStorage = new Map();
   const backupWrites = new Map();
-  function persistWaiting() {
+  function persistWaiting({closing = false} = {}) {
     for (const [key, raw] of awaitingStorage) {
       try {
+        if (closing) {
+          const item = parse(key, raw);
+          if (!item || storage.getItem((item.batch ? prefix : staged) + item.row.id) !== null) continue;
+        }
         const existing = storage.getItem(key);
         if (existing === null) storage.setItem(key, raw);
         if (storage.getItem(key) === raw) awaitingStorage.delete(key);
       } catch { /* Keep the exact row until storage is writable again. */ }
-      if (backup && awaitingStorage.has(key) && !backupWrites.has(key)) {
+      if (!closing && backup && awaitingStorage.has(key) && !backupWrites.has(key)) {
         // Backup writes may complete after this call. Keep the memory copy
         // until a durable transaction completes, and never mint a new ID.
         const write = Promise.resolve().then(() => backup.put(key, raw)).then(() => {
@@ -196,5 +200,9 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
     cancelReadRetry?.();
     cancelReadRetry = undefined;
   }
-  return {recordStart, resume, dispose};
+  function persistOnClose() {
+    if (permitted && !disposed) persistWaiting({closing: true});
+  }
+  return {recordStart, resume, persistOnClose, dispose};
 }
+
