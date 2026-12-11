@@ -11,7 +11,7 @@ const time = Date.parse('2026-12-31T23:59:59+09:00');
 const legacy = 'chameleonjp-lab:pre-client-start:v1:kakomare:' + id;
 const staged = 'chameleonjp-lab:pre-client-start:v2:kakomare:' + id;
 
-for (const fault of ['recovered-before-close', 'opposite-route', 'still-refused']) {
+for (const fault of ['recovered-before-close', 'opposite-route', 'still-refused', 'existing-legacy']) {
   test('anonymous start at pagehide: ' + fault, async ({ context, page }) => {
     const received: unknown[] = [];
     const unexpected: string[] = [];
@@ -59,15 +59,19 @@ for (const fault of ['recovered-before-close', 'opposite-route', 'still-refused'
     await page.evaluate(() => (window as FixtureWindow).capture.recordStart());
     expect(await page.evaluate(key => localStorage.getItem(key), legacy)).toBeNull();
     const secondRow = JSON.stringify({ id, slug: 'kakomare', mode: 'endless', startedAt: time });
-    await page.evaluate(({ fault, staged, secondRow }) => {
+    const existingRow = JSON.stringify({ id, slug: 'kakomare', startedAt: time - 23 });
+    await page.evaluate(({ fault, staged, secondRow, legacy, existingRow }) => {
       if (fault !== 'still-refused') (window as FixtureWindow).saveStart = true;
       if (fault === 'opposite-route') localStorage.setItem(staged, secondRow);
+      if (fault === 'existing-legacy') localStorage.setItem(legacy, existingRow);
       window.dispatchEvent(new Event('pagehide'));
       window.dispatchEvent(new Event('pagehide'));
-    }, { fault, staged, secondRow });
+    }, { fault, staged, secondRow, legacy, existingRow });
     const saved = await page.evaluate(key => localStorage.getItem(key), legacy);
     if (fault === 'recovered-before-close') {
       expect(JSON.parse(saved!)).toEqual({ id, slug: 'kakomare', startedAt: time });
+    } else if (fault === 'existing-legacy') {
+      expect(saved).toBe(existingRow);
     } else expect(saved).toBeNull();
     expect(received).toEqual([]);
     await page.close();
@@ -75,8 +79,11 @@ for (const fault of ['recovered-before-close', 'opposite-route', 'still-refused'
     reopened.on('pageerror', error => errors.push(String(error)));
     await reopened.goto(root);
     await reopened.waitForFunction(() => Boolean((window as FixtureWindow).capture));
-    if (fault === 'recovered-before-close') {
-      await expect.poll(() => ({received, unexpected, errors})).toEqual({received: [{ slug: 'kakomare', receipt: { id, startedAt: time, legacyOwned: true } }], unexpected: [], errors: []});
+    if (fault === 'recovered-before-close' || fault === 'existing-legacy') {
+      const startedAt = fault === 'existing-legacy' ? time - 23 : time;
+      await expect.poll(() => ({ received, unexpected, errors })).toEqual({
+        received: [{ slug: 'kakomare', receipt: { id, startedAt, legacyOwned: true } }], unexpected: [], errors: [],
+      });
       await expect.poll(() => reopened.evaluate(key => localStorage.getItem(key), legacy)).toBeNull();
       await reopened.reload();
       await reopened.waitForFunction(() => Boolean((window as FixtureWindow).capture));
