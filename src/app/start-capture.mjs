@@ -20,6 +20,9 @@ export function createKakomareStartCapture({ host = globalThis, enabled = ENABLE
   const client = makeStartHandoff({
     slug: "kakomare", host, storage, enabled, backup: createStartBackup(host, "kakomare"),
     newId: () => host.crypto.randomUUID(), now: () => Date.now(),
+    scheduleRetry: typeof host.setTimeout === 'function' && typeof host.clearTimeout === 'function'
+      ? (fn, delay) => { const timer = host.setTimeout(fn, delay); return () => host.clearTimeout(timer); }
+      : undefined,
     load(attempt) {
       const path = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
       return import(/* @vite-ignore */ (attempt ? path + "?kakomare-resume=" + attempt : path));
@@ -37,6 +40,7 @@ export function createKakomareStartCapture({ host = globalThis, enabled = ENABLE
       if (!client.recordStart()) host.dispatchEvent(new host.CustomEvent("lab-play-count-warning", { detail: { code: "kakomare_start_save_failed" } }));
     },
     dispose() {
+      client.dispose();
       host.removeEventListener("online", incoming);
       host.removeEventListener("pageshow", incoming);
       host.document?.removeEventListener("visibilitychange", visible);

@@ -3,7 +3,7 @@
 const origin = 'https://chameleonjp-lab.github.io';
 const validSlug = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export function makeStartHandoff({slug, host, storage, newId, now, load, backup, enabled = false, batchMode}) {
+export function makeStartHandoff({slug, host, storage, newId, now, load, backup, enabled = false, batchMode, scheduleRetry}) {
   if (!validSlug.test(slug)) throw new TypeError('invalid game');
   if (batchMode !== undefined && (typeof batchMode !== 'string' || !validSlug.test(batchMode))) throw new TypeError('invalid batch mode');
   const prefix = 'chameleonjp-lab:pre-client-start:v1:' + slug + ':';
@@ -19,6 +19,15 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
       return {key, raw, row, batch:true};
   }
   let busy, cached, attempt = 0, dirty = false;
+  const retryDelays = [15_000, 30_000, 60_000];
+  let cancelRetry, retryIndex = 0, disposed = false;
+  function deferAfterLoadFailure() {
+    if (disposed || cancelRetry || typeof scheduleRetry !== 'function' || retryIndex >= retryDelays.length) return;
+    cancelRetry = scheduleRetry(() => {
+      cancelRetry = undefined;
+      void resume();
+    }, retryDelays[retryIndex++]);
+  }
   // A failed first write must not discard the UUID/time in the live tab.
   const awaitingStorage = new Map();
   const backupWrites = new Map();
@@ -51,8 +60,9 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
     } catch { return []; }
   }
   function resume() {
-    if (!permitted) return Promise.resolve();
+    if (!permitted || disposed) return Promise.resolve();
     persistWaiting();
+    if (cancelRetry) return Promise.resolve();
     if (host.navigator?.onLine === false) return Promise.resolve();
     if (busy) { dirty = true; return busy; }
     if (!backup && !pending().length) return Promise.resolve();
@@ -85,16 +95,22 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
         dirty = false;
         const queued = await durablePending();
         if (!queued.length) continue;
-        // Failed imports can stay cached in this document. Each new recovery
-        // event can use a fresh URL; no timer retries are started here.
-        const mod = cached || await load(attempt);
+        // A fresh URL can recover from a failed import cached by the browser.
+        let mod = cached;
+        if (!mod) {
+          try { mod = await load(attempt); }
+          catch { attempt += 1; deferAfterLoadFailure(); return; }
+        }
+        if (disposed) return;
         if (mod.recordPlayStart?.batchOnlyProtocol !== 1) {
           // Leave old receivers alone; hand off only with the same stable ID/time.
           cached = undefined;
           attempt += 1;
+          deferAfterLoadFailure();
           return;
         }
         cached = mod;
+        retryIndex = 0;
         for (const {key, raw, row, batch} of queued) {
           // Remain legacy-owned until an approved cutover; the receiving
           // module must explicitly support stable ID/time and report ownership.
@@ -122,7 +138,7 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
     return busy;
   }
   function recordStart() {
-    if (!permitted) return null;
+    if (!permitted || disposed) return null;
     try {
       const id = newId(), startedAt = now();
       if (!uuid.test(id) || !Number.isSafeInteger(startedAt) || startedAt < 0) return null;
@@ -138,5 +154,10 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
       return awaitingStorage.has(key) ? null : id;
     } catch { return null; }
   }
-  return {recordStart, resume};
+  function dispose() {
+    disposed = true;
+    cancelRetry?.();
+    cancelRetry = undefined;
+  }
+  return {recordStart, resume, dispose};
 }

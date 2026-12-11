@@ -219,3 +219,52 @@ for (const existing of ['v1', 'v2']) {
     assert.deepEqual(handed,[{id:uuid,startedAt:priorTime,...options}]);
   });
 }
+
+test('an import outage recovers on the open screen while retaining the original start',async()=>{
+  const f=fixture(), seen=[], scheduled=[], imports=[];
+  const client=open({...f,scheduleRetry:(run,ms)=>{
+    const task={run,ms,cancelled:false};scheduled.push(task);return()=>{task.cancelled=true};
+  }},attempt=>{
+    imports.push(attempt);
+    if(attempt===0)throw Error('fixture first import unavailable');
+    return success(seen);
+  });
+  await client.resume();
+  assert.deepEqual([imports.length,scheduled.length],[0,0]);
+  client.recordStart();
+  await client.resume();
+  assert.equal(f.committed.size,1);
+  assert.deepEqual(scheduled.map(item=>item.ms),[15000]);
+  await client.resume(); // A lifecycle signal may not bypass the outstanding wait.
+  assert.deepEqual(imports,[0]);
+  scheduled[0].run();
+  await client.resume(); // Await the already-running work; the timer started it.
+  assert.deepEqual(imports,[0,1]);
+  assert.deepEqual(seen,[{slug:'kakomare',id,startedAt:time,legacyOwned:true}]);
+  assert.equal(f.committed.size,0);
+  assert.equal(scheduled.length,1);
+});
+
+test('automatic module retries are bounded and dispose leaves the durable receipt intact',async()=>{
+  for(const stop of [false,true]){
+    const f=fixture(), scheduled=[];
+    let loads=0;
+    const client=open({...f,scheduleRetry:(run,ms)=>{
+      const slot={run,ms,cancelled:false};scheduled.push(slot);return()=>{slot.cancelled=true};
+    }},()=>{loads++;throw Error('fixture repeated import failure')});
+    client.recordStart();
+    await client.resume();
+    if(stop){
+      client.dispose();
+      assert.equal(scheduled[0].cancelled,true);
+      scheduled[0].run();
+      await client.resume();
+      assert.equal(loads,1);
+    }else{
+      for(let i=0;i<3;i++){scheduled[i].run();await client.resume();}
+      assert.deepEqual(scheduled.map(item=>item.ms),[15000,30000,60000]);
+      assert.equal(loads,4);
+    }
+    assert.equal(f.committed.size,1);
+  }
+});
