@@ -32,6 +32,7 @@ export function createKakomareStartCapture({ host = globalThis, enabled = ENABLE
   const visible = () => { if (host.document?.visibilityState === "visible") incoming(); };
   host.addEventListener("online", incoming);
   host.addEventListener("pageshow", incoming);
+  host.addEventListener("pagehide", client.persistOnClose);
   host.document?.addEventListener("visibilitychange", visible);
   incoming();
   return {
@@ -43,6 +44,7 @@ export function createKakomareStartCapture({ host = globalThis, enabled = ENABLE
       client.dispose();
       host.removeEventListener("online", incoming);
       host.removeEventListener("pageshow", incoming);
+      host.removeEventListener("pagehide", client.persistOnClose);
       host.document?.removeEventListener("visibilitychange", visible);
     },
   };
@@ -53,3 +55,4 @@ export function createKakomareStartCapture({ host = globalThis, enabled = ENABLE
 export function createKakomareLegacyAnonymousCapture({ host = globalThis } = {}) {
   return createKakomareStartCapture({ host, enabled: true, legacyOnly: true });
 }
+
