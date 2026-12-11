@@ -268,3 +268,16 @@ test('automatic module retries are bounded and dispose leaves the durable receip
     assert.equal(f.committed.size,1);
   }
 });
+
+test('legacy anonymous recovery retains a v2 receipt without asking any receiver to handle it',async()=>{
+  const f=fixture(), seen=[];
+  let imports=0;
+  const key='chameleonjp-lab:pre-client-start:v2:kakomare:'+id;
+  const raw=JSON.stringify({id,slug:'kakomare',startedAt:time,mode:'default'});
+  f.committed.set(key,raw);
+  const client=open({...f,legacyOnly:true},()=>{imports++;return success(seen);});
+  await client.resume();
+  assert.equal(imports,0);
+  assert.deepEqual(seen,[]);
+  assert.equal(f.committed.get(key),raw);
+});

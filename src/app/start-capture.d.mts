@@ -4,3 +4,4 @@ export interface KakomareStartCapture {
   dispose(): void;
 }
 export declare function createKakomareStartCapture(options?: { host?: typeof globalThis; enabled?: boolean }): KakomareStartCapture;
+export declare function createKakomareLegacyAnonymousCapture(options?: { host?: typeof globalThis }): KakomareStartCapture;

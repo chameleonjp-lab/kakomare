@@ -45,6 +45,7 @@ test('staged start retries a cached failed module in the open browser with the o
   await page.goto(game);
   await page.waitForFunction(()=>!!(window as unknown as {capture?:unknown}).capture);
   expect(requests).toEqual([]);
+  expect(await page.evaluate(async()=> (await indexedDB.databases()).some(db=>db.name?.startsWith('chameleonjp-lab:pre-client-start-backup')))).toBe(false);
   await page.locator('#start').click();
   await page.waitForFunction(()=>((window as unknown as {retryWaiters:unknown[]}).retryWaiters.length===1));
   expect(requests).toEqual(['']);

@@ -3,7 +3,7 @@
 const origin = 'https://chameleonjp-lab.github.io';
 const validSlug = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export function makeStartHandoff({slug, host, storage, newId, now, load, backup, enabled = false, batchMode, scheduleRetry}) {
+export function makeStartHandoff({slug, host, storage, newId, now, load, backup, enabled = false, batchMode, scheduleRetry, legacyOnly = false}) {
   if (!validSlug.test(slug)) throw new TypeError('invalid game');
   if (batchMode !== undefined && (typeof batchMode !== 'string' || !validSlug.test(batchMode))) throw new TypeError('invalid batch mode');
   const prefix = 'chameleonjp-lab:pre-client-start:v1:' + slug + ':';
@@ -93,7 +93,7 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
       }
       do {
         dirty = false;
-        const queued = await durablePending();
+        const queued = (await durablePending()).filter(item => !legacyOnly || !item.batch);
         if (!queued.length) continue;
         // A fresh URL can recover from a failed import cached by the browser.
         let mod = cached;
