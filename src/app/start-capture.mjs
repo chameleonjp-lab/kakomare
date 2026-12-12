@@ -6,7 +6,7 @@ import { makeStartHandoff } from "./start-handoff.mjs";
 const ENABLE_STAGED_HANDOFF = false;
 export function createKakomareStartCapture({ host = globalThis, enabled = ENABLE_STAGED_HANDOFF, legacyOnly = false } = {}) {
   const inactive = { enabled: false, recordStart: () => false, dispose: () => {} };
-  if (!enabled || host.location?.origin !== "https://chameleonjp-lab.github.io"
+  if (!enabled || !(host.location?.origin === "https://chameleonjp-lab.github.io" || host.location?.origin === "https://chameleonjp.com")
       || typeof host.crypto?.randomUUID !== "function") return inactive;
   // The storage getter itself can throw. Retain the same start in the
   // IndexedDB fallback (or in memory while both stores are unavailable).
@@ -24,7 +24,7 @@ export function createKakomareStartCapture({ host = globalThis, enabled = ENABLE
       ? (fn, delay) => { const timer = host.setTimeout(fn, delay); return () => host.clearTimeout(timer); }
       : undefined,
     load(attempt) {
-      const path = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+      const path = host.location.origin + "/chameleonjp_lab/play-start.js";
       return import(/* @vite-ignore */ (attempt ? path + "?kakomare-resume=" + attempt : path));
     },
   });

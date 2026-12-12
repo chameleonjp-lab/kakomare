@@ -210,7 +210,7 @@ export function createResultView(result: BattleResult, actions: ResultActions): 
   shell.append(details, equipment);
 
   const external = element('a', 'experiment-link', t('common.ranking'));
-  external.href = 'https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=kakomare';
+  external.href = (globalThis.location?.origin === "https://chameleonjp.com" ? 'https://chameleonjp.com/chameleonjp_lab/ranking.html?game=kakomare' : 'https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=kakomare');
   external.target = '_blank';
   external.rel = 'noopener noreferrer';
   shell.append(external);
